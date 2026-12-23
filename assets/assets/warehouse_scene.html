@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="color-scheme" content="dark"><title>AutoSort NFSU2</title>
+<style>html,body,#scene{width:100%;height:100%;margin:0;overflow:hidden;background:#080d14;font-family:Arial,sans-serif}#stage{position:absolute;top:9px;left:9px;padding:7px 10px;color:#dcecff;background:#101c2bcc;border:1px solid #2d4562;border-radius:8px;font-size:10px;pointer-events:none}#hint{position:absolute;bottom:8px;left:8px;right:8px;text-align:center;color:#b9c8d8;font-size:10px;pointer-events:none;text-shadow:0 1px 3px #000}</style>
+<script>
+/* Браузерный режим: сцена открыта в iframe Flutter Web. Android WebView это не затрагивает
+   (там window.parent === window и канал SceneBridge создаёт сам WebView). */
+(function(){
+ if(window.parent===window||window.SceneBridge)return;
+ window.SceneBridge={postMessage:function(m){window.parent.postMessage({src:'autosort-scene',msg:String(m)},'*')}};
+ window.addEventListener('message',function(e){
+  var d=e.data;
+  if(e.source!==window.parent||!d||d.type!=='run'||typeof d.code!=='string')return;
+  try{(0,eval)(d.code)}catch(err){window.SceneBridge.postMessage('error|'+err)}
+ });
+})();
+</script>
+<script src="three/three.min.js"></script><script src="three/GLTFLoader.js"></script><script src="three/OrbitControls.js"></script></head>
+<body><div id="scene"></div><div id="stage">NFS UNDERGROUND 2 · AUTO SORT</div><div id="hint">Перетаскивайте для вращения · щипок для масштаба</div>
+<script>
+(function(){
+ const bridge=m=>{try{if(window.SceneBridge)SceneBridge.postMessage(m)}catch(e){}};
+ if(!window.THREE||!THREE.GLTFLoader||!THREE.OrbitControls){bridge('error|Не найдены локальные библиотеки Three.js. Проверьте содержимое assets/three (Three.js r147).');return;}
+ const root=document.getElementById('scene'),scene=new THREE.Scene();scene.background=new THREE.Color(0x080d14);scene.fog=new THREE.Fog(0x080d14,42,105);
+ const camera=new THREE.PerspectiveCamera(48,1,.1,190);camera.position.set(18,19,27);
+ const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.outputEncoding=THREE.sRGBEncoding;root.appendChild(renderer.domElement);
+ const controls=new THREE.OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.dampingFactor=.075;controls.target.set(0,0,0);controls.maxPolarAngle=Math.PI*.48;controls.minDistance=8;controls.maxDistance=58;
+ scene.add(new THREE.HemisphereLight(0xc5e2ff,0x26303b,1.65));const key=new THREE.DirectionalLight(0xffffff,1.35);key.position.set(8,20,10);scene.add(key);
+ const floor=new THREE.Mesh(new THREE.PlaneGeometry(80,68),new THREE.MeshStandardMaterial({color:0x101923,roughness:.92,metalness:.15}));floor.rotation.x=-Math.PI/2;floor.position.y=-.14;scene.add(floor);const grid=new THREE.GridHelper(80,40,0x29435a,0x1b2b3b);grid.position.y=-.12;scene.add(grid);
+ const wallMat=new THREE.MeshStandardMaterial({color:0x172433});function wall(x,y,z,sx,sy,sz){const m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),wallMat);m.position.set(x,y,z);scene.add(m)}wall(0,5,-34,80,10,.5);wall(-40,5,0,.5,10,68);wall(40,5,0,.5,10,68);
+ const cars=[],models=[],spots=[],mixers=[],loader=new THREE.GLTFLoader();let order=[],mode='warehouse',garageIndex=0,searchResults=[],resultIndex=0,podium=null,delay=420,sorting=false,searching=false,disposed=false,raf=0;
+ const baseMat=new THREE.MeshStandardMaterial({color:0x183a54,emissive:0x071c2b,metalness:.6,roughness:.4});
+ const cyan=new THREE.MeshBasicMaterial({color:0x21c8ff,transparent:true,opacity:.9});const yellow=new THREE.MeshBasicMaterial({color:0xffd447,transparent:true,opacity:.95});
+ for(let i=0;i<29;i++){const col=i%5,row=Math.floor(i/5),x=(col-2)*7,z=(row-2)*7;const base=new THREE.Mesh(new THREE.BoxGeometry(5.2,.22,3.8),baseMat.clone());base.position.set(x,.03,z);scene.add(base);const ring=new THREE.Mesh(new THREE.BoxGeometry(5.42,.045,4.02),cyan.clone());ring.position.set(x,.17,z);ring.visible=false;scene.add(ring);spots.push({x,z,base,ring});}
+ const podiumBase=new THREE.Mesh(new THREE.CylinderGeometry(3.35,3.6,.48,48),new THREE.MeshStandardMaterial({color:0x173b51,metalness:.75,roughness:.25,emissive:0x062237}));podiumBase.position.y=.2;const podiumRing=new THREE.Mesh(new THREE.TorusGeometry(3.05,.05,8,64),new THREE.MeshBasicMaterial({color:0x26c4ff}));podiumRing.rotation.x=Math.PI/2;podiumRing.position.y=.47;
+ function resize(){const w=root.clientWidth||innerWidth,h=root.clientHeight||innerHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false)}window.addEventListener('resize',resize);resize();
+ function name(c){return String(c.name||c.car_name||((c.brand||'')+' '+(c.model||''))).trim()}function val(c,k){return c[k]??c[k.replaceAll('_','')]??0}function num(c,k){const v=val(c,k);return Number(v)||0}function progress(n,t){bridge('progress|'+n+'|'+t)}
+ function highlight(a,b){spots.forEach((s,i)=>{const active=i===a||i===b;s.ring.visible=active;s.ring.material.color.setHex(i===a?0x20dfff:0xffc928);s.base.material.emissive.setHex(active?0x174e69:0x071c2b)})}function clearHighlights(){spots.forEach(s=>{s.ring.visible=false;s.base.material.emissive.setHex(0x071c2b)})}
+ function positionModel(index,slot){const m=models[index];if(!m)return;const s=spots[slot];m.position.set(s.x,.23,s.z)}
+ function tweenMoves(pairs,duration){return new Promise(resolve=>{const starts=pairs.map(([idx])=>models[idx]?.position.clone()),ends=pairs.map(([,slot])=>new THREE.Vector3(spots[slot].x,.23,spots[slot].z));const t0=performance.now();function tick(now){const t=Math.min(1,(now-t0)/duration),e=t*t*(3-2*t);pairs.forEach(([idx],i)=>{if(models[idx]&&starts[i])models[idx].position.lerpVectors(starts[i],ends[i],e)});if(t<1)requestAnimationFrame(tick);else resolve()}requestAnimationFrame(tick)})}
+ const wait=()=>new Promise(r=>setTimeout(r,delay));
+ function normalizeModel(model){const box=new THREE.Box3().setFromObject(model),size=box.getSize(new THREE.Vector3()),max=Math.max(size.x,size.y,size.z)||1,scale=3.15/max;model.scale.setScalar(scale);const center=box.getCenter(new THREE.Vector3());model.position.sub(center.multiplyScalar(scale));}
+ async function loadCars(){progress(0,cars.length);for(let i=0;i<cars.length;i+=3){await Promise.all(cars.slice(i,i+3).map((car,j)=>new Promise(resolve=>{const idx=i+j,url=car.model_url;if(!url){progress(idx+1,cars.length);resolve();return;}loader.load(url,g=>{const m=g.scene;normalizeModel(m);const s=spots[idx];m.position.set(s.x,.23,s.z);scene.add(m);models[idx]=m;if(g.animations?.length){const mix=new THREE.AnimationMixer(m);g.animations.forEach(a=>mix.clipAction(a).play());mixers.push(mix)}progress(idx+1,cars.length);resolve()},undefined,e=>{console.warn('GLB load',url,e);progress(idx+1,cars.length);resolve()} )})));}order=cars.map((_,i)=>i);if(mode==='garage')showGarageCar(garageIndex);bridge('loaded|'+cars.length)}
+ function destroyPodium(){if(podium){scene.remove(podium);podium=null}}
+ function setWarehouseVisibility(){models.forEach(m=>{if(m)m.visible=true})}
+ function setPodium(index){if(!cars.length)return;destroyPodium();models.forEach(m=>{if(m)m.visible=false});const carIndex=searchResults[index],source=models[carIndex];podium=new THREE.Group();podium.add(podiumBase.clone(),podiumRing.clone());if(source){const clone=source.clone(true);clone.visible=true;clone.position.set(0,.52,0);podium.add(clone)}scene.add(podium);resultIndex=index;const target=new THREE.Vector3(0,0,0);camera.position.lerp(new THREE.Vector3(7,7,10),.45);controls.target.lerp(target,.55);controls.update();bridge('result|'+(index+1)+'|'+searchResults.length+'|'+name(cars[carIndex]));bridge('carinfo|'+JSON.stringify(cars[carIndex]));}
+ function backToWarehouse(){destroyPodium();setWarehouseVisibility();clearHighlights();mode='warehouse';camera.position.set(18,19,27);controls.target.set(0,0,0);controls.update();bridge('warehouse')}
+ window.setCars=async data=>{cars.splice(0,cars.length,...(Array.isArray(data)?data:[]));models.length=0;destroyPodium();await loadCars()};
+ window.setGarageMode=enabled=>{mode=enabled?'garage':'warehouse';if(enabled){camera.position.set(7,6,10);controls.target.set(0,.3,0);controls.update();}};
+ window.showGarageCar=index=>{if(!cars.length)return;mode='garage';garageIndex=(index+cars.length)%cars.length;destroyPodium();models.forEach((m,i)=>{if(m){m.visible=i===garageIndex;if(i===garageIndex)m.position.set(0,.25,0)}});spots.forEach(s=>s.ring.visible=false);const c=cars[garageIndex];bridge('garage|'+garageIndex+'|'+name(c));};
+ function sortValue(car,field){if(field==='name')return name(car).toLocaleLowerCase();return num(car,field)}function compare(a,b,field,asc){const x=sortValue(cars[a],field),y=sortValue(cars[b],field);const c=typeof x==='string'?x.localeCompare(y,'ru'):x-y;return asc?c:-c}
+ async function compareStep(a,b,field,asc){highlight(order.indexOf(a),order.indexOf(b));bridge('step|Сравнение: '+name(cars[a])+' ↔ '+name(cars[b]));await wait();return compare(a,b,field,asc)}
+ async function swapSlots(i,j){const a=order[i],b=order[j];highlight(i,j);await tweenMoves([[a,j],[b,i]],Math.max(260,delay*.85));order[i]=b;order[j]=a;await wait()}
+ async function bubble(field,asc){for(let end=order.length-1;end>0;end--){let changed=false;for(let i=0;i<end;i++){if(await compareStep(order[i],order[i+1],field,asc)>0){await swapSlots(i,i+1);changed=true}}if(!changed)break}}
+ async function selection(field,asc){for(let i=0;i<order.length-1;i++){let best=i;for(let j=i+1;j<order.length;j++)if(await compareStep(order[j],order[best],field,asc)<0)best=j;if(best!==i){for(let k=best;k>i;k--)await swapSlots(k-1,k)}}}
+ async function insertion(field,asc){for(let i=1;i<order.length;i++){let j=i;while(j>0&&(await compareStep(order[j-1],order[j],field,asc))>0){await swapSlots(j-1,j);j--}}}
+ async function quick(field,asc){async function part(lo,hi){if(lo>=hi)return;const pivot=order[hi];let i=lo;for(let j=lo;j<hi;j++){if(await compareStep(order[j],pivot,field,asc)<0){if(i!==j)await swapSlots(i,j);i++}}if(i!==hi)await swapSlots(i,hi);await part(lo,i-1);await part(i+1,hi)}await part(0,order.length-1)}
+ window.sortCars=async(field,ascending,algorithm)=>{if(sorting||searching||!cars.length)return;sorting=true;backToWarehouse();order=cars.map((_,i)=>i);const asc=ascending!==false;try{const fn={bubble,selection,insertion,quick}[algorithm||'bubble']||bubble;bridge('step|Подготовка алгоритма…');await fn(field,asc);order.forEach((idx,slot)=>positionModel(idx,slot));clearHighlights();bridge('sorted|'+field)}finally{sorting=false}};
+ window.setSortDelay=value=>{delay=Math.max(60,Math.min(1800,Number(value)||420))};
+ window.searchCars=async query=>{if(searching||sorting)return;const q=String(query||'').trim().toLocaleLowerCase();if(!q){backToWarehouse();return}searching=true;backToWarehouse();searchResults=[];for(let i=0;i<order.length;i++){const carIndex=order[i];highlight(i,-1);bridge('step|Поиск: проверяется '+name(cars[carIndex]));await wait();if(name(cars[carIndex]).toLocaleLowerCase().includes(q))searchResults.push(carIndex)}clearHighlights();searching=false;if(!searchResults.length){bridge('notfound|Совпадений не найдено');return}setPodium(0)};
+ window.nextResult=step=>{if(searchResults.length)setPodium((resultIndex+(step||1)+searchResults.length)%searchResults.length)};window.exitSearch=backToWarehouse;
+ window.resizeScene=resize;window.disposeScene=()=>{disposed=true;if(raf)cancelAnimationFrame(raf);window.removeEventListener('resize',resize);destroyPodium();models.forEach(m=>{if(m){m.traverse(o=>{o.geometry?.dispose();if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(x=>x.dispose())})}});renderer.dispose()};
+ const clock=new THREE.Clock();function frame(){if(disposed)return;raf=requestAnimationFrame(frame);const dt=Math.min(clock.getDelta(),.05);mixers.forEach(m=>m.update(dt));if(podium)podium.rotation.y+=dt*.32;controls.update();renderer.render(scene,camera)}frame();bridge('ready');
+})();
+</script></body></html>
